@@ -42,6 +42,9 @@ type controller struct {
 
 	selectorStates map[string]string
 
+	delayCache *delayCache
+	speedTest  *delayTester
+
 	mu                sync.Mutex
 	dispatch          func(func())
 	pendingOps        []func()
@@ -65,6 +68,8 @@ func newController(flags appFlags) (*controller, error) {
 	c.options = loadOptions(c.optionsFile)
 	c.configName = configFileStem(c.options.SBConfigFile)
 	c.logger = newLogger(c.options.LogFile)
+	c.delayCache = newDelayCache()
+	c.speedTest = newDelayTester(c.delayCache, c.logger)
 
 	fail := func(err error) (*controller, error) {
 		c.logger.close()
@@ -156,6 +161,9 @@ func (c *controller) handleCoreEvent(ev coreEvent) {
 		case csRunning:
 			c.notifyEvent(controllerEvent{Kind: cevRunning})
 		case csFailed:
+			// The core instance is gone, so its delay results are stale.
+			c.speedTest.cancelRound()
+			c.delayCache.reset()
 			c.notifyEvent(controllerEvent{Kind: cevError, Msg: ev.Msg})
 		}
 
@@ -275,6 +283,24 @@ func (c *controller) selectorNow(name string) (string, bool) {
 	return value, ok
 }
 
+// startSpeedTest launches a background delay test round. It never blocks the
+// menu command handler and is a no-op while a round is already running.
+func (c *controller) startSpeedTest() bool {
+	if c.supervisor == nil || c.supervisor.currentState() != csRunning {
+		c.log("Delay test skipped: the core is not running.")
+		return false
+	}
+	return c.speedTest.start(c.supervisor.api)
+}
+
+func (c *controller) speedTestRunning() bool {
+	return c.speedTest.isRunning()
+}
+
+func (c *controller) delayLabelSuffix(name string) string {
+	return c.delayCache.labelSuffix(name)
+}
+
 func (c *controller) setClashMode(mode string) bool {
 	return c.supervisor.requestSetMode(mode)
 }
@@ -292,6 +318,11 @@ func (c *controller) startCore(useTun bool) {
 		useTun = false
 	}
 	c.isTunActive = useTun
+
+	// A new core instance has its own outbounds and Clash API, so results
+	// from the previous instance must not survive into its menus.
+	c.speedTest.cancelRound()
+	c.delayCache.reset()
 
 	if useTun {
 		if removed := removeStaleWintunAdapters(); removed > 0 {
@@ -339,6 +370,7 @@ func (c *controller) stopForShutdown() {
 	c.shutdownRequested = true
 	c.mu.Unlock()
 
+	c.speedTest.cancelRound()
 	if c.supervisor != nil {
 		c.supervisor.stop()
 	}

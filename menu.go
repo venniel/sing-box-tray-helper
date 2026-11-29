@@ -11,6 +11,7 @@ const (
 	idMenuTun          = 6
 	idMenuSystemProxy  = 7
 	idMenuSettings     = 8
+	idMenuSpeedTest    = 9
 	idMenuModeBase     = 100
 	idMenuSelectorBase = 10000
 )
@@ -191,10 +192,11 @@ func (u *mainUI) appendNodeMenu(menu uintptr) {
 			id := uint32(nextID)
 			nextID++
 			u.menuActions[id] = selectorAction{SelectorIndex: selectorIdx, OutboundIndex: outboundIdx}
+			label := outbound + u.c.delayLabelSuffix(outbound)
 			if isNested {
-				appendMenu(selectorMenu, flags, uintptr(id), outbound)
+				appendMenu(selectorMenu, flags, uintptr(id), label)
 			} else {
-				appendMenu(sub, flags, uintptr(id), outbound)
+				appendMenu(sub, flags, uintptr(id), label)
 			}
 		}
 
@@ -204,6 +206,13 @@ func (u *mainUI) appendNodeMenu(menu uintptr) {
 			appendMenu(sub, mfSeparator, 0, "")
 		}
 	}
+
+	appendMenu(sub, mfSeparator, 0, "")
+	speedFlags := uintptr(mfString)
+	if u.c.speedTestRunning() || u.c.supervisor.currentState() != csRunning {
+		speedFlags |= mfGrayed
+	}
+	appendMenu(sub, speedFlags, idMenuSpeedTest, "全部测速")
 
 	appendSubMenu(menu, sub, "节点")
 }
@@ -233,6 +242,9 @@ func (u *mainUI) executeMenuCommand(cmd uint32) {
 		return
 	case idMenuSystemProxy:
 		u.toggleSystemProxy(!u.isSystemProxyActive, true, true)
+		return
+	case idMenuSpeedTest:
+		u.c.startSpeedTest()
 		return
 	}
 
